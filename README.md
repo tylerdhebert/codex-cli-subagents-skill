@@ -1,13 +1,15 @@
 # cli-subagents
 
-A Codex skill for Windows that delegates work to **Cursor Agent** and **OpenCode** from PowerShell.
+Codex skill for Windows. Delegates work to **Cursor Agent** and **OpenCode** via PowerShell — detached runs, log files on disk, and a local viewer at `http://127.0.0.1:49377`.
 
-Codex kicks off a subagent, walks away, and manages the run with scripts. A local browser viewer lets you watch logs and status while it works.
+Requires PowerShell, Node.js, `cursor-agent`, and `opencode`.
 
-You need PowerShell, Node.js, and both CLIs installed and authenticated.
+```
+scripts/          cursor-subagent.ps1, opencode-subagent.ps1, start-viewer.ps1
+viewer/           session viewer (Node, no deps)
+SKILL.md          agent instructions; swap the model defaults for yours
+```
 
-## Before you use it
+Install into your Codex skills path, e.g. `~/.codex/skills/cli-subagents/`.
 
-`SKILL.md` is for the agent, not for you. It includes the author's model picks and workflow preferences — replace those with whatever models and defaults you actually use.
-
-Install by copying this folder into your Codex skills directory (e.g. `~/.codex/skills/cli-subagents/`).
+Run folders land in `<workspace>/.codex-subagents/` (gitignored in your projects). Viewer runtime state goes in `.viewer-runtime/` here.

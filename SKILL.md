@@ -7,43 +7,15 @@ metadata:
 
 # CLI Subagents
 
-Use this skill to own external coding agents through `cursor-agent` and `opencode` from PowerShell. Treat the CLIs as drift-prone: before relying on exact flags, check local help.
+Use this skill to own external coding agents through the bundled PowerShell scripts. Do not invoke `cursor-agent` or `opencode` directly for subagent work; always use `cursor-subagent.ps1`, `opencode-subagent.ps1`, and `start-viewer.ps1`.
 
 Always start the session viewer when using this skill so the user can watch the subagent runs you start. Give them the returned `url` in your update or final answer.
 
-```powershell
-cursor-agent --help
-cursor-agent --version
-opencode --help
-opencode run --help
-opencode --version
-```
-
-## Subagent Pattern
-
-Use a clear output contract, an explicit workspace, and the exact model IDs reported by the local CLI.
-
-```powershell
-$root = (Get-Location).Path
-$prompt = @'
-You are a subagent working for Codex.
-
-Task:
-- Inspect the current repo for the requested issue.
-- Make changes only if explicitly asked.
-- Return concise findings with file paths and commands run.
-- Do not commit.
-'@
-
-cursor-agent --print --output-format text --workspace $root --model auto --trust --force "$prompt"
-opencode run --dir $root --model <provider/model> --dangerously-skip-permissions "$prompt"
-```
-
-When asking multiple agents to write files, give each one a separate worktree or non-overlapping scope. For independent review, keep the prompt minimal so the second agent is not biased by the first agent's conclusion.
+Check `cursor-agent --help` and `opencode run --help` before relying on exact flags; the CLIs drift.
 
 ## Detached Runs
 
-For implementation, deep review, or any task that may run long, prefer the bundled detached-run scripts instead of invoking the CLIs directly. They create a repo-local run folder under `.codex-subagents`, write `prompt.md`, `stdout.log`, `stderr.log`, `meta.json`, and a per-run `runner.ps1`, then return JSON with the PID and paths.
+The detached-run scripts create a repo-local run folder under `.codex-subagents`, write `prompt.md`, `stdout.log`, `stderr.log`, `meta.json`, and a per-run `runner.ps1`, then return JSON with the PID and paths.
 
 Script paths use `$skillRoot`, the folder containing this skill's `SKILL.md`.
 
@@ -57,7 +29,7 @@ Implement the agreed plan. Return files changed, commands run, and residual risk
 
 & (Join-Path $skillRoot 'scripts\opencode-subagent.ps1') -Action start -Workspace $root -Prompt $prompt
 & (Join-Path $skillRoot 'scripts\cursor-subagent.ps1') -Action start -Workspace $root -Prompt $prompt
-& (Join-Path $skillRoot 'scripts\start-viewer.ps1') -Workspace $root -NoOpen
+& (Join-Path $skillRoot 'scripts\start-viewer.ps1') -Workspace $root
 ```
 
 Manage a run with the same script:
@@ -71,9 +43,11 @@ Manage a run with the same script:
 
 Omit `-RunId` for `status`, `tail`, `wait`, or `stop` only when the latest run in that workspace is definitely the intended run. A quiet long-running process is not dead by itself; check `status`, then `tail`, then wait or stop deliberately.
 
-Treat `tail` as a log inspection command, not proof of streaming output. In local testing, Cursor and OpenCode both wrote the useful final answer to `stdout.log` at completion for plain-text runs. OpenCode may write status lines or tool output to `stderr.log` during or after a run, but an empty `stdout.log` while `status.running` is `true` is normal. Use `status` for liveness and `wait` for completion; read `stdout.log` as the final subagent answer.
+Treat `tail` as a log inspection command, not proof of streaming output. The useful final answer usually lands in `stdout.log` at completion. An empty `stdout.log` while `status.running` is `true` is normal. Use `status` for liveness, `wait` for completion, and read `stdout.log` as the final subagent answer.
 
-`start` returns JSON with `runId`, `running`, `pid`, `workspace`, `model`, `runDir`, and log paths. Use that `runId` for later actions.
+`start` returns JSON with `runId`, `running`, `pid`, `workspace`, `model`, `runDir`, log paths, and resume IDs when present (`chatId` for Cursor, `session` for OpenCode). Use that output for follow-ups.
+
+When asking multiple agents to write files, give each one a separate worktree or non-overlapping scope. For independent review, keep the prompt minimal so the second agent is not biased by the first agent's conclusion.
 
 ### Script Parameters
 
@@ -96,96 +70,42 @@ Cursor-only:
 
 | Parameter | Used for | Notes |
 | --- | --- | --- |
-| `-ChatId` | `start` | Resume a specific chat with `--resume` |
-| `-CreateChat` | `start` | Create a new chat before the run |
-| `-ContinueSession` | `start` | Resume the previous Cursor session with `--continue` |
+| `-CreateChat` | `start` | Create a new chat before the run; `start` JSON includes `chatId` for follow-ups |
+| `-ChatId` | `start` | Resume a specific Cursor chat from a prior `-CreateChat` run |
+| `-ContinueSession` | `start` | Resume the previous Cursor session |
 | `-KeepSandbox` | `start` | Keep Cursor sandbox enabled; default is sandbox disabled |
-| `-NoApproveMcps` | `start` | Skip `--approve-mcps` |
-| `-NoForce` | `start` | Skip `--force` |
+| `-NoApproveMcps` | `start` | Skip MCP auto-approval |
+| `-NoForce` | `start` | Skip force-allow for commands |
 
 OpenCode-only:
 
 | Parameter | Used for | Notes |
 | --- | --- | --- |
-| `-Title` | `start` | OpenCode session title; defaults to the run ID |
-| `-Session` | `start` | Resume a specific OpenCode session |
-| `-ContinueSession` | `start` | Resume the latest OpenCode session |
-| `-Fork` | `start` | Fork an OpenCode session while keeping context |
+| `-Title` | `start` | Short stable slug per task thread (e.g. `fix-auth`); reusing the same slug in the same workspace resumes that OpenCode session |
+| `-Session` | `start` | Resume a specific OpenCode session by ID; usually omit and use `-Title` instead |
+| `-ContinueSession` | `start` | Resume the latest OpenCode session in the workspace |
+| `-Fork` | `start` | Fork the resolved or explicit session while keeping context |
 | `-Agent` | `start` | Named OpenCode agent profile |
-| `-NoSkipPermissions` | `start` | Skip `--dangerously-skip-permissions` |
+| `-NoSkipPermissions` | `start` | Skip auto-approving permissions |
 
 ## Session Viewer
 
-After starting detached runs, start the bundled viewer and give the user its URL. The viewer is a read-only window over the runs you own: live status plus `stdout.log`, `stderr.log`, `prompt.md`, and run metadata from `.codex-subagents`.
-
-```powershell
-& (Join-Path $skillRoot 'scripts\start-viewer.ps1') -Workspace $root -NoOpen
-```
-
-Use the returned JSON `url` in the user update or final answer. Continue using `status`, `tail`, and `wait` for scripted management.
-
-| Parameter | Notes |
-| --- | --- |
-| `-Workspace` | Initial path in the viewer; defaults to the current directory |
-| `-Port` | Default `49377` |
-| `-NoOpen` | Start the server without opening a browser tab |
+After starting detached runs, start the viewer and give the user the returned JSON `url`. It is a read-only window over the runs you own. Continue using `status`, `tail`, and `wait` for scripted management.
 
 ## Permissions
 
-Cursor Agent:
-
-```powershell
-cursor-agent --print --workspace $root --model <cursor-model> --trust --force "$prompt"
-```
-
-- `--print` runs headless and has write/shell tools available.
-- `--trust` trusts the workspace in headless mode.
-- `--force` or `--yolo` force-allows commands unless explicitly denied.
-- Add `--sandbox disabled` only when the task needs Cursor's sandbox off.
-- Add `--approve-mcps` when MCP prompts would otherwise block unattended work.
-
-Maximum autonomous form:
-
-```powershell
-cursor-agent --print --workspace $root --model <cursor-model> --trust --force --sandbox disabled --approve-mcps "$prompt"
-```
-
-OpenCode:
-
-```powershell
-opencode run --dir $root --model <provider/model> --dangerously-skip-permissions "$prompt"
-```
-
-- `--dangerously-skip-permissions` auto-approves permissions that are not explicitly denied.
-- `--dir` pins the working directory, which matters when Codex is launched elsewhere.
-- `--agent <name>` selects a configured OpenCode agent.
-
-To create an OpenCode subagent profile with all tool permissions:
-
-```powershell
-opencode agent create `
-  --path .opencode/agent `
-  --description "repo implementation subagent" `
-  --mode subagent `
-  --permissions bash,read,edit,glob,grep,webfetch,task,todowrite,websearch,lsp,skill `
-  --model <provider/model>
-```
-
-The OpenCode `agent create` default is all permissions, but spelling them out makes the intended capability visible in the generated agent file.
+The detached scripts run headless with full autonomous permissions by default. Pass `-NoForce`, `-NoApproveMcps`, or `-KeepSandbox` on Cursor runs, or `-NoSkipPermissions` on OpenCode runs, only when you intentionally need a restricted run.
 
 ## Model Names
 
 Always discover model names live before choosing for the user or asking the user to choose.
 
 ```powershell
-cursor-agent --list-models
 cursor-agent models
 opencode models
-opencode models --refresh
-opencode models --verbose
 ```
 
-Cursor model IDs are account-specific strings such as `auto`, `gpt-5.2`, or provider-flavored names without a `provider/model` prefix. OpenCode normally expects the exact `provider/model` string printed by `opencode models`. Do not rely on examples from memory or docs when a model name matters; CLIs and accounts change.
+Cursor model IDs are account-specific strings such as `auto`, `gpt-5.2`, or provider-flavored names without a `provider/model` prefix. OpenCode expects the exact `provider/model` string printed by `opencode models`. Do not rely on examples from memory or docs when a model name matters.
 
 If the user did not specify a model, apply Tyler's defaults when the live model list contains the matching ID:
 
@@ -195,78 +115,26 @@ If the user did not specify a model, apply Tyler's defaults when the live model 
 
 If the preferred ID is missing from the live model list, ask one concise plain-text question for the desired model ID. If the user has explicitly asked for autonomy, choose the closest available model from the live list and state the choice.
 
-## Multiline Prompts In PowerShell
+## Multiline Prompts
 
-Use single-quoted here-strings for literal prompts:
+Use single-quoted here-strings for literal prompts, then pass them with `-Prompt` on `start`. Keep the closing `'@` on its own line. Prefer `@' ... '@` over `@" ... "@` when the prompt contains literal `$env:...`, quotes, apostrophes, JSON snippets, or backticks.
 
-```powershell
-$prompt = @'
-Review the staged diff.
-
-Focus on:
-- real bugs
-- missed edge cases
-- commands needed to verify
-
-Return only findings, then a short residual-risk note.
-'@
-
-cursor-agent --print --workspace $root --model auto --trust --force "$prompt"
-opencode run --dir $root --model <provider/model> --dangerously-skip-permissions "$prompt"
-```
-
-Use a file when the prompt is long or reused:
-
-```powershell
-$prompt = Get-Content .\subagent-prompt.md -Raw
-```
-
-Keep the here-string closing marker (`'@`) at the start of its own line.
-Pass `"$prompt"` to the CLI so PowerShell sends the whole multiline value as one argument. Prefer `@' ... '@` over `@" ... "@` when the prompt contains literal `$env:...`, quotes, apostrophes, JSON snippets, or backticks that should reach the agent unchanged.
-
-## Continuing Conversations
-
-Use explicit IDs when context matters; use `--continue` only when "the previous session" is unambiguous.
-
-Cursor Agent:
-
-```powershell
-$chatId = cursor-agent create-chat
-cursor-agent --print --workspace $root --model auto --trust --force --resume $chatId "$prompt"
-cursor-agent --print --workspace $root --model auto --trust --force --continue "$prompt"
-```
-
-- `create-chat` returns a chat ID that can be reused with `--resume <chatId>`.
-- `--continue` resumes the previous session.
-- `cursor-agent ls` and `cursor-agent resume` are useful for interactive selection/resume.
-
-OpenCode:
-
-```powershell
-opencode run --dir $root --title "task-slug" --model <provider/model> "$prompt"
-opencode session list --max-count 10 --format json
-opencode run --dir $root --session <sessionId> --model <provider/model> "$prompt"
-opencode run --dir $root --continue --model <provider/model> "$prompt"
-opencode run --dir $root --session <sessionId> --fork --model <provider/model> "$prompt"
-```
-
-- `--session <sessionId>` resumes a named OpenCode session.
-- `--continue` resumes the latest OpenCode session.
-- `--fork` reuses context while branching the conversation.
-- `opencode export <sessionId> --sanitize` is useful when a transcript needs to be inspected or shared.
+For long or reused prompts, use `-PromptFile` instead of `-Prompt`.
 
 ## Continue Or One-Off
 
-Continue a conversation when the subagent already inspected the same code, the task is a follow-up on its prior diff, or the transcript contains constraints that are expensive to restate.
+Continue when the subagent already inspected the same code, the task is a follow-up on its prior diff, or the transcript contains constraints that are expensive to restate.
 
-Use a one-off when you want an independent opinion, the task is small enough to fully specify in one prompt, the prior conversation may contain wrong assumptions, or the new task has a different goal/provider/worktree.
+- **Cursor:** `-CreateChat` on the first run, then `-ChatId` from that run's `start` JSON. `-ContinueSession` only when the previous Cursor session is unambiguous.
+- **OpenCode:** pass the same `-Title` slug on each follow-up (e.g. `-Title fix-auth`). Use a new slug for a new thread. Omit `-Title` only for one-offs; the default is the run ID.
 
-For cross-provider checks, prefer one-off prompts for the first pass. Continue only after choosing that provider's thread as the working thread for a coherent implementation or deeper investigation.
+Use a one-off when you want an independent opinion, the task is small enough to fully specify in one prompt, the prior conversation may contain wrong assumptions, or the new task has a different goal, provider, or worktree.
+
+For cross-provider checks, prefer one-off prompts for the first pass. Continue only after choosing that provider's thread as the working thread.
 
 ## Practical Guardrails
 
 - Ask subagents to return file paths, commands run, and residual risk.
 - Tell subagents whether they may edit files; default to review-only when comparing agents.
 - Avoid running two write-enabled agents in the same worktree at the same time.
-- Use JSON output modes for scripted parsing: Cursor has `--output-format json|stream-json`; OpenCode has `--format json`.
-- If a command fails on config, cache, auth, or session DB writes, rerun with normal filesystem access rather than changing the prompt.
+- If a run fails on config, cache, auth, or session DB writes, rerun with normal filesystem access rather than changing the prompt.

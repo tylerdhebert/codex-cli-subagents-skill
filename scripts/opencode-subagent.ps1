@@ -86,6 +86,37 @@ function Get-DescendantProcessIds {
     }
 }
 
+function Resolve-OpenCodeSessionId {
+    param(
+        [string]$WorkspacePath,
+        [string]$Title
+    )
+
+    if (-not $Title) { return $null }
+
+    try {
+        $raw = & opencode session list --format json --max-count 100 2>$null
+        if (-not $raw) { return $null }
+        $sessions = @($raw | ConvertFrom-Json)
+        if (-not $sessions) { return $null }
+
+        $workspaceFull = [System.IO.Path]::GetFullPath($WorkspacePath)
+        $match = $sessions |
+            Where-Object {
+                $_.title -eq $Title -and
+                ([System.IO.Path]::GetFullPath($_.directory) -eq $workspaceFull)
+            } |
+            Sort-Object { [long]$_.updated } -Descending |
+            Select-Object -First 1
+
+        if ($match) { return [string]$match.id }
+    } catch {
+        return $null
+    }
+
+    return $null
+}
+
 function Get-RunStatus {
     param([object]$Meta)
 
@@ -113,6 +144,7 @@ function Get-RunStatus {
         workspace = $Meta.workspace
         model = $Meta.model
         title = $Meta.title
+        session = $Meta.session
         startedAt = $Meta.startedAt
         runDir = $Meta.runDir
         stdout = $Meta.stdoutPath
@@ -133,6 +165,13 @@ if ($Action -eq "start") {
     }
     if (-not $Title) {
         $Title = $RunId
+    }
+
+    if (-not $Session -and -not $ContinueSession) {
+        $resolvedSession = Resolve-OpenCodeSessionId -WorkspacePath $Workspace -Title $Title
+        if ($resolvedSession) {
+            $Session = $resolvedSession
+        }
     }
 
     $runDir = Join-Path $RunRoot $RunId
