@@ -1,0 +1,7 @@
+interface:
+  display_name: "CLI Subagents"
+  short_description: "Run Cursor Agent and OpenCode as subagents"
+  default_prompt: "Use $cli-subagents to delegate this task to Cursor Agent or OpenCode and report the result."
+
+policy:
+  allow_implicit_invocation: true
